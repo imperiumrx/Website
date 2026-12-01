@@ -36,24 +36,33 @@ export function validateSubmissionTiming(startedAt: number): string | null {
 const ALLOWED_FILES: Record<string, { mime: string[]; magic?: (bytes: Uint8Array) => boolean }> = {
   pdf: {
     mime: ["application/pdf"],
-    magic: (bytes) => decode(bytes, 0, 5) === "%PDF-",
+    magic: (bytes) => bytes.length >= 5 && decode(bytes, 0, 5) === "%PDF-",
   },
   png: {
     mime: ["image/png"],
     magic: (bytes) =>
-      bytes[0] === 0x89 && decode(bytes, 1, 4) === "PNG" && bytes[3] === 0x0d,
+      bytes.length >= 8 &&
+      bytes[0] === 0x89 &&
+      decode(bytes, 1, 4) === "PNG" &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a,
   },
   jpg: {
     mime: ["image/jpeg"],
-    magic: (bytes) => bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff,
+    magic: (bytes) =>
+      bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff,
   },
   jpeg: {
     mime: ["image/jpeg"],
-    magic: (bytes) => bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff,
+    magic: (bytes) =>
+      bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff,
   },
   webp: {
     mime: ["image/webp"],
-    magic: (bytes) => decode(bytes, 0, 4) === "RIFF" && decode(bytes, 8, 12) === "WEBP",
+    magic: (bytes) =>
+      bytes.length >= 12 && decode(bytes, 0, 4) === "RIFF" && decode(bytes, 8, 12) === "WEBP",
   },
   txt: { mime: ["text/plain", "text/csv", "application/csv"] },
   csv: { mime: ["text/csv", "text/plain", "application/csv"] },
@@ -62,7 +71,7 @@ const ALLOWED_FILES: Record<string, { mime: string[]; magic?: (bytes: Uint8Array
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       "application/zip",
     ],
-    magic: (bytes) => bytes[0] === 0x50 && bytes[1] === 0x4b,
+    magic: (bytes) => bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b,
   },
 };
 

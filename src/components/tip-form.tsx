@@ -13,11 +13,29 @@ export function TipForm() {
   const [reference, setReference] = useState<string | null>(null);
   const [descriptionLength, setDescriptionLength] = useState(0);
   const formRef = useRef<HTMLFormElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+  const successRef = useRef<HTMLHeadingElement>(null);
   const startedAtRef = useRef<number>(0);
 
   useEffect(() => {
     startedAtRef.current = Date.now();
   }, []);
+
+  useEffect(() => {
+    if (reference) successRef.current?.focus();
+  }, [reference]);
+
+  function focusFirstError(nextErrors: Errors) {
+    window.requestAnimationFrame(() => {
+      const key = Object.keys(nextErrors)[0];
+      if (!key || key === "form") {
+        errorRef.current?.focus();
+        return;
+      }
+
+      formRef.current?.querySelector<HTMLElement>(`[name="${key}"]`)?.focus();
+    });
+  }
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -38,7 +56,11 @@ export function TipForm() {
       };
 
       if (!response.ok || !data.ok) {
-        setErrors(data.errors ?? { form: data.error ?? "Submission failed. Please try again." });
+        const nextErrors = data.errors ?? {
+          form: data.error ?? "Submission failed. Please try again.",
+        };
+        setErrors(nextErrors);
+        focusFirstError(nextErrors);
         setPending(false);
         return;
       }
@@ -47,7 +69,9 @@ export function TipForm() {
       formRef.current?.reset();
       setDescriptionLength(0);
     } catch {
-      setErrors({ form: "Network error. Please try again." });
+      const nextErrors = { form: "Network error. Please try again." };
+      setErrors(nextErrors);
+      focusFirstError(nextErrors);
     } finally {
       setPending(false);
     }
@@ -56,10 +80,17 @@ export function TipForm() {
   if (reference) {
     return (
       <div className="border border-alert/50 bg-alert-soft/30 p-8 sm:p-10">
+        <p className="sr-only" role="status" aria-live="polite">
+          Submission received. Reference {reference}.
+        </p>
         <div className="flex h-10 w-10 items-center justify-center border border-alert text-alert">
           <Check size={20} aria-hidden="true" />
         </div>
-        <h2 className="mt-6 font-display text-2xl font-bold uppercase tracking-[-0.02em] text-paper sm:text-3xl">
+        <h2
+          ref={successRef}
+          tabIndex={-1}
+          className="mt-6 font-display text-2xl font-bold uppercase tracking-[-0.02em] text-paper outline-none sm:text-3xl"
+        >
           Submission received.
         </h2>
         <p className="mt-4 max-w-xl text-sm leading-relaxed text-muted">
@@ -75,6 +106,7 @@ export function TipForm() {
           onClick={() => {
             setReference(null);
             startedAtRef.current = Date.now();
+            window.setTimeout(() => document.getElementById("subject")?.focus(), 0);
           }}
         >
           Submit another tip <ArrowRight size={14} aria-hidden="true" />
@@ -84,9 +116,15 @@ export function TipForm() {
   }
 
   return (
-    <form ref={formRef} onSubmit={onSubmit} className="border border-line bg-surface" noValidate>
+    <form
+      ref={formRef}
+      onSubmit={onSubmit}
+      className="border border-line bg-surface"
+      noValidate
+      aria-busy={pending}
+    >
       <div className="border-b border-line px-5 py-4 sm:px-8">
-        <p className="eyebrow">Secure intake / editor review only</p>
+        <p className="eyebrow">Tip intake / editor review only</p>
       </div>
 
       <div className="grid gap-8 p-5 sm:p-8 lg:grid-cols-2">
@@ -97,6 +135,7 @@ export function TipForm() {
             type="text"
             className="field"
             placeholder="What is this about?"
+            required
             aria-invalid={Boolean(errors.subject)}
             aria-describedby={errors.subject ? "subject-error" : undefined}
           />
@@ -109,6 +148,7 @@ export function TipForm() {
             type="text"
             className="field"
             placeholder="Or 'not applicable'"
+            required
             aria-invalid={Boolean(errors.institution)}
             aria-describedby={errors.institution ? "institution-error" : undefined}
           />
@@ -120,6 +160,7 @@ export function TipForm() {
             name="category"
             className="field"
             defaultValue=""
+            required
             aria-invalid={Boolean(errors.category)}
             aria-describedby={errors.category ? "category-error" : undefined}
           >
@@ -158,10 +199,13 @@ export function TipForm() {
               rows={8}
               maxLength={5000}
               className="field resize-y"
+              required
               placeholder="Describe what happened, what you know, and how you know it. Do not include names or personal details that are not necessary."
               onChange={(event) => setDescriptionLength(event.target.value.length)}
               aria-invalid={Boolean(errors.description)}
-              aria-describedby={errors.description ? "description-error" : "description-count"}
+              aria-describedby={
+                errors.description ? "description-error description-count" : "description-count"
+              }
             />
             <p id="description-count" className="mt-2 font-mono text-[10px] text-muted">
               {descriptionLength} / 5000 characters
@@ -180,8 +224,10 @@ export function TipForm() {
             multiple
             accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.docx"
             className="block w-full border border-dashed border-line bg-ink px-4 py-3 text-xs text-muted file:mr-4 file:border-0 file:bg-alert file:px-4 file:py-2 file:font-mono file:text-[10px] file:uppercase file:tracking-[0.12em] file:text-white"
+            aria-invalid={Boolean(errors.documents)}
+            aria-describedby={errors.documents ? "documents-help documents-error" : "documents-help"}
           />
-          <p className="mt-2 text-xs leading-relaxed text-muted">
+          <p id="documents-help" className="mt-2 text-xs leading-relaxed text-muted">
             Up to 3 files, 5 MB each, 10 MB total. PDF, image, text, CSV or DOCX. Redact names and
             personal details before uploading.
           </p>
@@ -199,7 +245,12 @@ export function TipForm() {
       </div>
 
       {errors.form && (
-        <div className="mx-5 mb-6 flex items-start gap-2 border border-alert/50 bg-alert-soft/30 p-4 text-sm text-[#ff9a9a] sm:mx-8">
+        <div
+          ref={errorRef}
+          tabIndex={-1}
+          role="alert"
+          className="mx-5 mb-6 flex items-start gap-2 border border-alert/50 bg-alert-soft/30 p-4 text-sm text-[#ff9a9a] outline-none sm:mx-8"
+        >
           <AlertCircle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
           {errors.form}
         </div>

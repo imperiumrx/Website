@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { TipInput } from "@/lib/validation";
 
@@ -19,10 +19,13 @@ export type TipRecord = {
   files: { storedName: string; originalName: string; size: number; type: string }[];
 };
 
-const ROOT = path.join(process.cwd(), ".private", "tips");
+const configuredRoot = process.env.TIPS_DIR?.trim();
+const ROOT = configuredRoot
+  ? path.resolve(configuredRoot)
+  : path.join(process.cwd(), ".private", "tips");
 
 async function ensureRoot() {
-  await mkdir(ROOT, { recursive: true });
+  await mkdir(ROOT, { recursive: true, mode: 0o700 });
   return ROOT;
 }
 
@@ -31,7 +34,10 @@ function safeId(id: string): boolean {
 }
 
 function safeFileName(name: string): boolean {
-  return name.length > 0 && name === path.basename(name) && !name.includes("..") && !name.includes("/");
+  if (!name || name.length > 255) return false;
+  if (name === "." || name === "..") return false;
+  if (name !== path.basename(name)) return false;
+  return !name.includes("/") && !name.includes("\\") && !name.includes("\0");
 }
 
 function recordPath(id: string): string {
@@ -42,36 +48,45 @@ export async function saveTip(input: TipInput, files: File[]): Promise<string> {
   await ensureRoot();
   const id = randomUUID();
   const dir = path.join(ROOT, id);
-  await mkdir(dir, { recursive: true });
+  await mkdir(dir, { recursive: true, mode: 0o700 });
 
-  const storedFiles: TipRecord["files"] = [];
-  for (const file of files) {
-    const originalName = path.basename(file.name).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120);
-    const storedName = `${randomUUID()}-${originalName}`;
-    const bytes = Buffer.from(await file.arrayBuffer());
-    await writeFile(path.join(dir, storedName), bytes, { mode: 0o600 });
-    storedFiles.push({
-      storedName,
-      originalName,
-      size: bytes.length,
-      type: file.type || "application/octet-stream",
-    });
+  try {
+    const storedFiles: TipRecord["files"] = [];
+    for (const file of files) {
+      const originalName = path
+        .basename(file.name)
+        .replace(/[^a-zA-Z0-9._-]/g, "_")
+        .slice(0, 120);
+      const storedName = `${randomUUID()}-${originalName}`;
+      const bytes = Buffer.from(await file.arrayBuffer());
+      await writeFile(path.join(dir, storedName), bytes, { mode: 0o600 });
+      storedFiles.push({
+        storedName,
+        originalName,
+        size: bytes.length,
+        type: file.type || "application/octet-stream",
+      });
+    }
+
+    const record: TipRecord = {
+      id,
+      createdAt: new Date().toISOString(),
+      subject: input.subject,
+      institution: input.institution,
+      category: input.category,
+      description: input.description,
+      preferredContact: input.preferredContact,
+      status: "NEW",
+      files: storedFiles,
+    };
+
+    await writeFile(recordPath(id), JSON.stringify(record, null, 2), { mode: 0o600 });
+    return id;
+  } catch (error) {
+    // Do not leave a partial submission directory behind if a write fails.
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
   }
-
-  const record: TipRecord = {
-    id,
-    createdAt: new Date().toISOString(),
-    subject: input.subject,
-    institution: input.institution,
-    category: input.category,
-    description: input.description,
-    preferredContact: input.preferredContact,
-    status: "NEW",
-    files: storedFiles,
-  };
-
-  await writeFile(recordPath(id), JSON.stringify(record, null, 2), { mode: 0o600 });
-  return id;
 }
 
 export async function listTips(): Promise<TipRecord[]> {

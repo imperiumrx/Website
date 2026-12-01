@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
+import { errorCode } from "@/lib/errors";
 import { clientKey, rateLimit } from "@/lib/rate-limit";
+import { readFormDataWithLimit } from "@/lib/request-body";
 import { saveTip } from "@/lib/tips-store";
 import {
   MAX_FILES,
@@ -8,6 +10,10 @@ import {
   validateFile,
   validateSubmissionTiming,
 } from "@/lib/validation";
+
+// Text fields plus multipart boundaries need a little headroom above the
+// attachment allowance. The stream reader still enforces the hard cap.
+const MAX_REQUEST_BYTES = MAX_TOTAL_BYTES + 1024 * 1024;
 
 function text(formData: FormData, key: string): string {
   const value = formData.get(key);
@@ -22,12 +28,18 @@ export async function POST(request: Request) {
     );
   }
 
-  let formData: FormData;
-  try {
-    formData = await request.formData();
-  } catch {
+  const body = await readFormDataWithLimit(request, MAX_REQUEST_BYTES);
+  if (!body.ok) {
+    if (body.reason === "too-large") {
+      return NextResponse.json(
+        { ok: false, error: "Submission is too large." },
+        { status: 413 },
+      );
+    }
     return NextResponse.json({ ok: false, error: "Invalid submission." }, { status: 400 });
   }
+
+  const formData = body.value;
 
   // Honeypot: silently accept and discard automated submissions.
   if (text(formData, "website").trim() !== "") {
@@ -89,7 +101,8 @@ export async function POST(request: Request) {
   try {
     const reference = await saveTip(parsed.data, uploads);
     return NextResponse.json({ ok: true, reference });
-  } catch {
+  } catch (error) {
+    console.error(`[tips] storage failure (${errorCode(error)})`);
     return NextResponse.json(
       { ok: false, error: "We could not store your submission. Please try again." },
       { status: 500 },

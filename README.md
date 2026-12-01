@@ -23,7 +23,7 @@ The site is deliberately evidence-led. It does **not** contain invented placemen
 11. [Security controls](#security-controls)
 12. [Deployment notes](#deployment-notes)
 13. [Development workflows](#development-workflows)
-14. [Verification](#verification)
+14. [Verification and CI](#verification-and-ci)
 15. [Editorial rules](#editorial-rules)
 16. [Known limitations](#known-limitations)
 17. [Component sources and licences](#component-sources-and-licences)
@@ -34,8 +34,8 @@ The site is deliberately evidence-led. It does **not** contain invented placemen
 
 Requirements:
 
-- Node.js 22 or newer
-- npm 11 or newer
+- Node.js 22.12 or newer, or Node.js 24
+- npm 10 or newer
 
 ```bash
 npm install
@@ -57,13 +57,22 @@ npm run build
 npm start
 ```
 
-Lint:
+Quality checks:
 
 ```bash
 npm run lint
+npm run typecheck
+npm test
+npm run build
 ```
 
-The repository is not configured as a Git repository. No commits or pushes are made by the setup process.
+Or run lint, typecheck and unit tests together:
+
+```bash
+npm run check
+```
+
+The build should be created with the real `NEXT_PUBLIC_SITE_URL`; metadata, sitemap output and structured data are generated from it.
 
 ---
 
@@ -79,8 +88,10 @@ The repository is not configured as a Git repository. No commits or pushes are m
 | Content | MDX via `@next/mdx` `16.4.6` |
 | Validation | Zod `4.6.7` |
 | Utilities | `clsx`, `tailwind-merge`, `server-only` |
+| Testing | Vitest `5.1.2` |
 | Runtime | Node.js route handlers for filesystem-backed private submissions |
 | Rendering | Cache Components and Partial Prerendering enabled |
+| CI | GitHub Actions: lint, typecheck, tests and production build |
 
 Key configuration lives in `next.config.ts`:
 
@@ -146,15 +157,27 @@ src/
 │   ├── site.ts                    Site constants, categories, navigation
 │   └── mdx/                       Editorial MDX documents
 ├── lib/
+│   ├── __tests__/                 Vitest unit tests
 │   ├── admin-auth.ts              Token verification and signed sessions
-│   ├── rate-limit.ts              In-memory rate limiter
+│   ├── errors.ts                  Safe error-code logging
+│   ├── http.ts                    No-store headers and same-origin checks
+│   ├── json-ld.ts                 Structured-data serialisation
+│   ├── rate-limit.ts              In-memory rate limiter with bucket pruning
+│   ├── request-body.ts            Size-limited JSON and multipart parsing
 │   ├── tips-store.ts              Private filesystem submission store
 │   ├── utils.ts                   Class and date helpers
 │   └── validation.ts              Zod schema and file validation
 ├── mdx-components.tsx             MDX component mappings
 ```
 
-Private submissions are written to `.private/tips/` at the project root. That directory is ignored by `.gitignore` and is never part of `public/`.
+Repository-level files:
+
+- `.github/workflows/ci.yml` — lint, typecheck, test and build on pushes and pull requests.
+- `vitest.config.mts` — test runner configuration with the `@/` alias.
+- `Dockerfile` / `.dockerignore` — single-node production image with a persistent `/data/tips` volume.
+- `.env.example` — documented environment variables, safe to commit.
+
+Private submissions are written to `.private/tips/` by default, or to the absolute path in `TIPS_DIR`. The default directory is ignored by `.gitignore`; neither path is ever inside `public/`.
 
 ---
 
@@ -187,7 +210,7 @@ Private submissions are written to `.private/tips/` at the project root. That di
 | --- | --- | --- |
 | `/api/tips` | `POST` | Validate and store a public tip |
 | `/api/admin/login` | `POST` | Verify editor token and issue an HttpOnly session cookie |
-| `/api/admin/logout` | `POST` | Clear editor session cookie |
+| `/api/admin/logout` | `POST` | Clear the editor cookie and revoke the session |
 | `/api/admin/submissions` | `GET` | List private submissions for authenticated editors |
 | `/api/admin/submissions/[id]` | `PATCH` | Change a submission status |
 | `/api/admin/files/[id]/[name]` | `GET` | Download a private attachment for authenticated editors |
@@ -214,9 +237,10 @@ Then edit `.env.local`.
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `NEXT_PUBLIC_SITE_URL` | Recommended | Public canonical URL used in metadata, sitemap and robots. Set before `npm run build`. |
-| `ADMIN_TOKEN` | For `/admin` | Shared editor token. Must be a long random value. |
-| `ADMIN_SESSION_SECRET` | For `/admin` | Secret used to HMAC-sign editor session cookies. Must differ from `ADMIN_TOKEN`. |
+| `NEXT_PUBLIC_SITE_URL` | Production | Public HTTPS origin used in metadata, sitemap, robots, JSON-LD and same-origin checks. Set before `npm run build`. |
+| `ADMIN_TOKEN` | For `/admin` | Shared editor token. At least 32 characters in production. |
+| `ADMIN_SESSION_SECRET` | For `/admin` | Secret used to HMAC-sign editor session cookies. At least 32 characters in production and different from `ADMIN_TOKEN`. |
+| `TIPS_DIR` | No | Absolute path for private tip storage. Defaults to `.private/tips`. Must be outside `public/` and persist across restarts. |
 
 Example:
 
@@ -224,6 +248,7 @@ Example:
 NEXT_PUBLIC_SITE_URL=http://localhost:3000
 ADMIN_TOKEN=replace-with-a-long-random-token
 ADMIN_SESSION_SECRET=replace-with-a-different-long-random-secret
+# TIPS_DIR=/var/lib/imperium/tips
 ```
 
 Generate values locally:
@@ -232,7 +257,7 @@ Generate values locally:
 node -e "const {randomBytes}=require('node:crypto'); console.log('ADMIN_TOKEN='+randomBytes(32).toString('base64url')); console.log('ADMIN_SESSION_SECRET='+randomBytes(32).toString('base64url'));"
 ```
 
-If either admin variable is missing, `/admin` remains visible as a page but editor login and all editor APIs reject access. In production, replace the shared token with individual editor identities before exposing the system to multiple editors.
+If either admin variable is missing, `/admin` remains visible as a page but editor login and all editor APIs reject access. In production, short secrets, identical token/secret values or missing values disable editor login. Replace the shared token with individual editor identities before exposing the system to multiple editors.
 
 `.env.local` is ignored by Git. `.env.example` is committed as documentation.
 
@@ -244,15 +269,17 @@ If either admin variable is missing, `/admin` remains visible as a page but edit
 
 1. A contributor fills in the form at `/submit`.
 2. The client posts `FormData` to `/api/tips`.
-3. The API applies rate limiting, honeypot and timing checks.
-4. Zod validates textual fields.
-5. Attachments are checked for count, size, extension, MIME type and file signature.
-6. `saveTip()` in `src/lib/tips-store.ts` creates `.private/tips/<uuid>/`.
-7. The submission record and attachments are written with restrictive permissions.
-8. The contributor receives a reference UUID.
-9. An editor signs in at `/admin` and reviews the private record.
-10. Editors can mark a submission `NEW`, `IN REVIEW` or `ARCHIVED` and download attachments through authenticated routes.
-11. Nothing is published automatically. An editor must verify material before it appears in any investigation.
+3. The API applies rate limiting before reading the body.
+4. The request is streamed into memory with a hard byte cap; declared and actual sizes are both checked.
+5. Honeypot and form-timing checks run.
+6. Zod validates textual fields.
+7. Attachments are checked for count, size, extension, MIME type and file signature.
+8. `saveTip()` in `src/lib/tips-store.ts` creates `<TIPS_DIR>/<uuid>/`, defaulting to `.private/tips/<uuid>/`.
+9. The submission record and attachments are written with restrictive permissions. A failed write removes the partial directory.
+10. The contributor receives a reference UUID.
+11. An editor signs in at `/admin` and reviews the private record.
+12. Editors can mark a submission `NEW`, `IN REVIEW` or `ARCHIVED` and download attachments through authenticated routes.
+13. Nothing is published automatically. An editor must verify material before it appears in any investigation.
 
 ### Form fields
 
@@ -281,7 +308,9 @@ If either admin variable is missing, `/admin` remains visible as a page but edit
 - Session lifetime: 8 hours
 - Cookie: HttpOnly, SameSite=Lax, Secure in production
 - Signature: HMAC-SHA256 with `ADMIN_SESSION_SECRET`
-- Logout clears the cookie immediately
+- Login, logout and status changes reject cross-origin browser requests
+- Admin responses use `Cache-Control: private, no-store`
+- Logout clears the cookie and revokes the session in the running process
 
 The site does **not** claim absolute anonymity or end-to-end encryption. The privacy page states the actual limitations.
 
@@ -429,9 +458,10 @@ Additional SEO assets:
 - `src/app/robots.ts` — crawl rules and sitemap reference
 - `src/app/opengraph-image.tsx` — generated 1200×630 social image
 - `src/app/icon.svg` — site icon
-- JSON-LD `Article` metadata on pages with `publishedAt`
+- Organization and WebSite JSON-LD in `src/app/layout.tsx`
+- Article JSON-LD on investigation pages with `publishedAt`
 
-Set `NEXT_PUBLIC_SITE_URL` to the real domain before building, because metadata and sitemap output are generated from it.
+All structured-data URLs use `SITE.url`; there is no hardcoded production domain in the page code. Set `NEXT_PUBLIC_SITE_URL` to the real HTTPS origin before building, because metadata, sitemap and JSON-LD output are generated from it.
 
 ---
 
@@ -442,7 +472,8 @@ Implemented controls:
 - Zod server-side validation for all tip fields
 - Honeypot field to discard casual bot submissions
 - Minimum and maximum form completion timing
-- Per-client rate limits on tip and login endpoints
+- Per-client rate limits on tip and login endpoints, with bounded in-memory buckets
+- Request body limits for multipart and JSON bodies, enforced while streaming
 - MIME type plus magic-byte checks for attachments
 - Private filesystem storage outside `public/`
 - Restrictive file modes for submission records and attachments
@@ -450,12 +481,19 @@ Implemented controls:
 - Path traversal guards in the private store
 - HMAC-signed HttpOnly editor session cookie
 - Timing-safe token comparison
+- Minimum admin secret lengths in production
+- Same-origin checks on state-changing editor routes
 - Authentication checks on every editor API route
-- `Cache-Control: no-store` on private editor responses
+- `Cache-Control: private, no-store` on private editor responses
 - Global security headers:
   - `X-Content-Type-Options`
   - `Referrer-Policy`
   - `X-Frame-Options`
+  - `X-DNS-Prefetch-Control`
+  - `X-Permitted-Cross-Domain-Policies`
+  - `Strict-Transport-Security`
+  - `Cross-Origin-Opener-Policy`
+  - `Cross-Origin-Resource-Policy`
   - `Permissions-Policy`
   - `Content-Security-Policy`
 
@@ -465,9 +503,49 @@ The site intentionally avoids promising anonymity or encryption it does not prov
 
 ## Deployment notes
 
-The current storage implementation is appropriate for a **single self-hosted Node.js process with a persistent filesystem**.
+### Supported topology
 
-Before deploying to a serverless or multi-instance platform:
+The current storage implementation is appropriate for a **single self-hosted Node.js process with a persistent filesystem**. Do not deploy this repository unchanged to a platform that discards the local filesystem, including most serverless functions and ephemeral containers.
+
+### Single-node host
+
+1. Provision a Linux host with Node.js 22.12 or newer (or Node.js 24) and a persistent disk.
+2. Set `NEXT_PUBLIC_SITE_URL` to the real HTTPS origin before `npm run build`.
+3. Set `TIPS_DIR` to an absolute directory on the persistent disk, outside the application's public root. The default `.private/tips` is fine for a simple host.
+4. Set `ADMIN_TOKEN` and `ADMIN_SESSION_SECRET` to different random values of at least 32 characters.
+5. Run `npm ci`, `npm run build`, then `npm start` under a process manager such as systemd.
+6. Terminate TLS at a reverse proxy. The editor cookie is `Secure` in production and will not work over plain HTTP.
+7. Make sure the reverse proxy overwrites client-supplied `X-Forwarded-For`, `X-Real-IP` and `CF-Connecting-IP` headers. The rate limiter uses them to identify clients.
+8. Back up `TIPS_DIR`. It contains private submissions and attachments.
+9. Never include `.env.local`, `.env.production` or `.private/` in a deployment artifact.
+
+### Docker
+
+The repository includes a multi-stage `Dockerfile` and `.dockerignore`. `NEXT_PUBLIC_SITE_URL` is a build argument because Next.js inlines it at build time:
+
+```bash
+docker build \
+  --build-arg NEXT_PUBLIC_SITE_URL=https://example.org \
+  -t imperium .
+
+docker run -d \
+  --name imperium \
+  --env-file .env.production \
+  -p 3000:3000 \
+  -v imperium-tips:/data/tips \
+  imperium
+```
+
+`.env.production` should contain only runtime secrets:
+
+```env
+ADMIN_TOKEN=replace-with-a-long-random-token
+ADMIN_SESSION_SECRET=replace-with-a-different-long-random-secret
+```
+
+The image sets `TIPS_DIR=/data/tips` and runs as the non-root `node` user. A named volume keeps ownership. If you use a bind mount instead, ensure its owner can write as UID `1000`.
+
+### Before serverless or multi-instance deployment
 
 1. Replace `src/lib/tips-store.ts` with a private database and private object store.
 2. Keep attachments out of any public bucket or CDN path.
@@ -480,14 +558,16 @@ Before deploying to a serverless or multi-instance platform:
 9. Set `NEXT_PUBLIC_SITE_URL` to the production canonical URL before building.
 10. Ensure `.env.local` and `.private/` are never included in the deployment artifact.
 
+### Private data
+
 The private directory is:
 
 ```text
-.private/tips/<submission-uuid>/submission.json
-.private/tips/<submission-uuid>/<stored-attachment>
+<TIPS_DIR>/<submission-uuid>/submission.json
+<TIPS_DIR>/<submission-uuid>/<stored-attachment>
 ```
 
-It is created automatically when the first submission is saved.
+By default `<TIPS_DIR>` is `.private/tips`. The directory is created automatically when the first submission is saved.
 
 ---
 
@@ -518,9 +598,11 @@ It is created automatically when the first submission is saved.
 
 - Text validation: `src/lib/validation.ts`
 - File validation: `src/lib/validation.ts`
+- Request body limits: `src/lib/request-body.ts`, `src/app/api/tips/route.ts`
 - Storage: `src/lib/tips-store.ts`
 - Rate limits: `src/lib/rate-limit.ts`, `src/app/api/tips/route.ts`, `src/app/api/admin/login/route.ts`
-- Editor auth: `src/lib/admin-auth.ts`
+- Editor auth and production secret checks: `src/lib/admin-auth.ts`
+- Same-origin checks: `src/lib/http.ts`
 
 ### Test the tip workflow locally
 
@@ -531,39 +613,47 @@ It is created automatically when the first submission is saved.
 5. Confirm the submission appears.
 6. Change its status.
 7. Download an attachment if one was uploaded.
-8. Delete test data from `.private/tips/` before handoff.
+8. Delete test data from `TIPS_DIR` (default `.private/tips/`) before handoff.
 
 ---
 
-## Verification
+## Verification and CI
 
-Run:
+Run locally:
 
 ```bash
 npm run lint
+npm run typecheck
+npm test
 npm run build
 ```
+
+Or run the first three in sequence with `npm run check`.
 
 Expected:
 
 - ESLint reports no errors.
-- Next.js builds all static and dynamic routes successfully.
+- TypeScript reports no errors.
+- Vitest covers file signatures, request limits, rate limits and same-origin checks.
+- Next.js builds all static, partial and dynamic routes successfully.
 - Public pages are prerendered or partially prerendered where appropriate.
 - Editor and tip APIs are dynamic server routes.
 
-Browser checks already performed:
+GitHub Actions runs `npm ci`, lint, typecheck, tests and a production build on pushes to `main` and on pull requests.
+
+Browser and API checks performed during development:
 
 - Homepage rendering and navigation
 - Mobile navigation toggle
 - Investigation index and detail pages
 - MDX rendering
 - Archive search and filters
-- Tip submission
-- Attachment upload
-- Admin login
-- Inbox display
-- Status updates
+- Tip submission and attachment upload
+- Private submission storage
+- Admin login, inbox display and status updates
+- Cross-origin rejection on editor mutations
 - Private attachment access control
+- `Cache-Control: private, no-store` on editor responses
 - No horizontal overflow on tested pages
 - Lighthouse accessibility, best practices and SEO scores
 
@@ -602,11 +692,14 @@ An omission in a source is a question, not evidence of wrongdoing. A missing fig
 These are deliberate and documented rather than hidden:
 
 - No Supabase or external database is configured because no credentials were provided.
-- Submissions use local filesystem storage, not private cloud storage.
-- The rate limiter is in-memory and per-process; it is not shared across instances.
-- Editor access uses one shared token, not individual editor accounts.
+- Submissions use local filesystem storage, not private cloud storage. The path must be persistent and backed up.
+- The rate limiter is in-memory and per-process; it is not shared across instances. It trusts common proxy headers, so the reverse proxy must overwrite them.
+- Logout revocation is also in-memory and per-process. A copied session cookie stays invalid only on the process that handled the logout, until its 8-hour expiry.
+- Editor access uses one shared token, not individual editor accounts. Production secrets must be at least 32 characters, but that is still a shared credential.
 - There is no email notification, audit trail or 2FA.
+- Same-origin checks reduce CSRF risk; they are not a replacement for per-editor accounts and a full audit trail.
 - Uploaded files are checked by type and signature, not fully scanned for malware.
+- The `Dockerfile` has not been built in this environment because Docker is not installed. The single-node `npm ci && npm run build && npm start` path has been exercised instead.
 - The CSP still uses `'unsafe-inline'` for Next.js compatibility.
 - The footer year is fixed to `2026` to keep static prerendering deterministic with Cache Components.
 - The site does not claim absolute anonymity, end-to-end encryption or guaranteed non-access by a platform operator.
@@ -634,5 +727,3 @@ No whole template was copied. Layouts and behaviours were adapted to the IMPERIU
 | 21st.dev, Aceternity UI, Magic UI references | Inspiration only; no copied component bundles |
 
 Check the licence of any additional component before adding it. Prefer MIT-licensed components and adapt them to the design system rather than copying templates wholesale.
-#   W e b s i t e  
- 

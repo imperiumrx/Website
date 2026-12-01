@@ -61,38 +61,53 @@ export function AdminInbox() {
     event.preventDefault();
     setLoading(true);
     setError("");
-    const response = await fetch("/api/admin/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token }),
-    });
-    const data = (await response.json()) as { ok: boolean; error?: string };
-    if (!response.ok || !data.ok) {
-      setError(data.error ?? "Login failed.");
+
+    try {
+      const response = await fetch("/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+      });
+      const data = (await response.json()) as { ok: boolean; error?: string };
+      if (!response.ok || !data.ok) {
+        setError(data.error ?? "Login failed.");
+        return;
+      }
+      setToken("");
+      await load();
+    } catch {
+      setError("Network error. Please try again.");
+    } finally {
       setLoading(false);
-      return;
     }
-    setToken("");
-    await load();
-    setLoading(false);
   }
 
   async function logout() {
-    await fetch("/api/admin/logout", { method: "POST" });
-    setAuthenticated(false);
-    setSubmissions([]);
+    try {
+      await fetch("/api/admin/logout", { method: "POST" });
+    } finally {
+      setAuthenticated(false);
+      setSubmissions([]);
+    }
   }
 
   async function changeStatus(id: string, status: TipStatus) {
-    const response = await fetch(`/api/admin/submissions/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    });
-    if (response.ok) {
+    setError("");
+    try {
+      const response = await fetch(`/api/admin/submissions/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      if (!response.ok) {
+        setError("Status could not be updated.");
+        return;
+      }
       setSubmissions((current) =>
         current.map((item) => (item.id === id ? { ...item, status } : item)),
       );
+    } catch {
+      setError("Network error. Status was not updated.");
     }
   }
 
@@ -108,8 +123,8 @@ export function AdminInbox() {
         </div>
         <h2 className="mt-6 font-display text-2xl font-bold uppercase text-paper">Editor access</h2>
         <p className="mt-3 text-sm leading-relaxed text-muted">
-          Restricted to editors with the configured access token. Access is logged in the browser
-          session only.
+          Restricted to editors with the configured access token. The session is held in an
+          HttpOnly cookie for this browser.
         </p>
         <form onSubmit={login} className="mt-6 space-y-4">
           <div>
@@ -126,7 +141,11 @@ export function AdminInbox() {
               required
             />
           </div>
-          {error && <p className="text-xs text-[#ff7a7a]">{error}</p>}
+          {error && (
+            <p role="alert" className="text-xs text-[#ff7a7a]">
+              {error}
+            </p>
+          )}
           <button type="submit" className="btn-primary w-full" disabled={loading}>
             {loading ? "Checking…" : "Unlock inbox"}
           </button>
@@ -149,6 +168,12 @@ export function AdminInbox() {
           <LogOut size={13} aria-hidden="true" /> Lock inbox
         </button>
       </div>
+
+      {error && (
+        <p role="alert" className="mt-4 border border-alert/50 bg-alert-soft/30 p-3 text-sm text-[#ff9a9a]">
+          {error}
+        </p>
+      )}
 
       {submissions.length === 0 ? (
         <div className="border border-line bg-surface p-10 text-center">

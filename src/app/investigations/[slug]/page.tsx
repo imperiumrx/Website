@@ -7,7 +7,8 @@ import { EvidenceKey } from "@/components/evidence-key";
 import { Reveal } from "@/components/reveal";
 import { StatusBadge } from "@/components/status-badge";
 import { getInvestigation, INVESTIGATIONS } from "@/content/investigations";
-import { categoryLabel } from "@/content/site";
+import { categoryLabel, SITE } from "@/content/site";
+import { jsonLdString } from "@/lib/json-ld";
 import PlacementMethodology from "@/content/mdx/placement-methodology.mdx";
 import PlacementFieldGuide from "@/content/mdx/placement-field-guide.mdx";
 
@@ -61,9 +62,11 @@ export default async function InvestigationPage({ params }: PageProps) {
     description: investigation.summary,
     datePublished: investigation.publishedAt ?? undefined,
     dateModified: investigation.publishedAt ?? undefined,
-    author: { "@type": "Organization", name: "Imperium" },
-    publisher: { "@type": "Organization", name: "Imperium" },
-    mainEntityOfPage: `https://imperium.example/investigations/${investigation.slug}`,
+    inLanguage: "en-GB",
+    author: { "@type": "Organization", name: SITE.name, url: SITE.url },
+    publisher: { "@type": "Organization", name: SITE.name, url: SITE.url },
+    isPartOf: { "@type": "WebSite", name: SITE.name, url: SITE.url },
+    mainEntityOfPage: `${SITE.url}/investigations/${investigation.slug}`,
   };
 
   return (
@@ -71,9 +74,7 @@ export default async function InvestigationPage({ params }: PageProps) {
       {investigation.publishedAt && (
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{
-            __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c"),
-          }}
+          dangerouslySetInnerHTML={{ __html: jsonLdString(jsonLd) }}
         />
       )}
 

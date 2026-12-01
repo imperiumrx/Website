@@ -1,9 +1,13 @@
+const configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+
 export const SITE = {
   name: "IMPERIUM",
   tagline: "Question everything. Verify everything.",
   description:
     "An independent investigative collective examining the gap between institutional claims and lived experience.",
-  url: process.env.NEXT_PUBLIC_SITE_URL ?? "https://imperium.example",
+  // Set NEXT_PUBLIC_SITE_URL before building production. The fallback keeps
+  // local builds usable but is not a real public domain.
+  url: (configuredSiteUrl || "https://imperium.example").replace(/\/+$/, ""),
   footerTagline: "NO BLIND TRUST. NO MANUFACTURED OUTRAGE.",
   statusLine: "INDEPENDENT. ALWAYS.",
 } as const;

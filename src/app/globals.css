@@ -1,0 +1,214 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #0b0b0b;
+  --color-surface: #111111;
+  --color-panel: #171717;
+  --color-paper: #f1f0eb;
+  --color-muted: #929292;
+  --color-line: #292929;
+  --color-alert: #d92d2d;
+  --color-alert-soft: #3a1414;
+}
+
+@theme inline {
+  --font-display: var(--font-space), "Space Grotesk", sans-serif;
+  --font-body: var(--font-inter), "Inter", sans-serif;
+  --font-mono: var(--font-jetbrains), "JetBrains Mono", monospace;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html {
+  scroll-behavior: smooth;
+  background: #0b0b0b;
+}
+
+body {
+  background: #0b0b0b;
+  color: #f1f0eb;
+  font-family: var(--font-body), Inter, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Fine archival grain. Decorative only; never sits above text. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.045;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+}
+
+::selection {
+  background: #d92d2d;
+  color: #ffffff;
+}
+
+:focus-visible {
+  outline: 2px solid #d92d2d;
+  outline-offset: 3px;
+}
+
+@layer base {
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display), "Space Grotesk", sans-serif;
+  }
+
+  input,
+  textarea,
+  select,
+  button {
+    font: inherit;
+  }
+}
+
+@layer components {
+  .site-shell {
+    @apply mx-auto w-full max-w-[1440px] px-5 sm:px-8 lg:px-12;
+  }
+
+  .eyebrow {
+    @apply font-mono text-[10px] font-medium uppercase tracking-[0.24em] text-muted sm:text-[11px];
+  }
+
+  .mono-label {
+    @apply font-mono text-[11px] uppercase tracking-[0.16em] text-muted;
+  }
+
+  .display {
+    @apply font-display font-bold uppercase leading-[0.88] tracking-[-0.05em];
+  }
+
+  .panel {
+    @apply border border-line bg-panel;
+  }
+
+  .btn {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 border px-5 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] transition-colors duration-200;
+  }
+
+  .btn-primary {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 border border-alert bg-alert px-5 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-white transition-colors duration-200 hover:border-[#ef4545] hover:bg-[#ef4545];
+  }
+
+  .btn-ghost {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 border border-line bg-transparent px-5 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-paper transition-colors duration-200 hover:border-paper hover:bg-surface;
+  }
+
+  .link-underline {
+    position: relative;
+    display: inline-block;
+  }
+
+  .link-underline::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    bottom: -3px;
+    height: 1px;
+    width: 100%;
+    background: currentColor;
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 220ms ease;
+  }
+
+  .link-underline:hover::after,
+  .link-underline:focus-visible::after {
+    transform: scaleX(1);
+  }
+
+  .grid-lines {
+    background-image:
+      linear-gradient(to right, rgba(241, 240, 235, 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(241, 240, 235, 0.045) 1px, transparent 1px);
+    background-size: 72px 72px;
+  }
+
+  .field {
+    @apply w-full border border-line bg-ink px-4 py-3 text-sm text-paper placeholder:text-[#6f6f6f] focus:border-alert focus:outline-none;
+  }
+
+  .field-label {
+    @apply mb-2 block font-mono text-[10px] uppercase tracking-[0.18em] text-muted;
+  }
+}
+
+.ticker-track {
+  display: flex;
+  width: max-content;
+  animation: ticker-scroll 34s linear infinite;
+}
+
+@keyframes ticker-scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.prose-editorial h2 {
+  @apply mt-14 mb-5 font-display text-2xl font-bold uppercase tracking-[-0.02em] text-paper sm:text-3xl;
+}
+
+.prose-editorial h3 {
+  @apply mt-10 mb-3 font-display text-lg font-semibold uppercase tracking-[-0.01em] text-paper;
+}
+
+.prose-editorial p {
+  @apply mb-5 text-[15px] leading-[1.85] text-[#d6d5d0] sm:text-base;
+}
+
+.prose-editorial ul,
+.prose-editorial ol {
+  @apply mb-6 space-y-2 pl-5 text-[15px] leading-[1.8] text-[#d6d5d0] sm:text-base;
+}
+
+.prose-editorial ul {
+  @apply list-disc;
+}
+
+.prose-editorial ol {
+  @apply list-decimal;
+}
+
+.prose-editorial strong {
+  @apply font-semibold text-paper;
+}
+
+.prose-editorial a {
+  @apply text-paper underline decoration-alert decoration-1 underline-offset-4 hover:text-alert;
+}
+
+.prose-editorial blockquote {
+  @apply my-8 border-l-2 border-alert pl-5 font-display text-lg italic leading-relaxed text-paper;
+}
+
+.prose-editorial code {
+  @apply border border-line bg-surface px-1.5 py-0.5 font-mono text-[0.85em] text-paper;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
